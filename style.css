@@ -64,3 +64,13 @@ overflow-wrap:anywhere;
 .page-to-top{position:fixed;right:26px;bottom:92px;width:48px;height:48px;border-radius:50%;border:none;background:var(--main);color:white;font-size:22px;line-height:1;cursor:pointer;box-shadow:0 6px 16px #0004;opacity:0;pointer-events:none;transition:opacity .2s;z-index:15}
 .page-to-top.show{opacity:1;pointer-events:auto}
 @media(max-width:520px){.page-to-top{right:20px;bottom:84px}}
+
+/* Sugestão de descrição */
+.suggest-host{position:relative}
+.suggest-box{position:absolute;left:0;right:0;top:100%;z-index:40;background:white;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 10px 24px #0003;overflow:hidden;margin-top:4px}
+.suggest-box[hidden]{display:none}
+.suggest-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;border-bottom:1px solid #f1f1f1}
+.suggest-item:last-child{border-bottom:none}
+.suggest-item strong{font-size:1rem;color:#172033;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.suggest-item small{color:#64748b;font-size:.78rem;white-space:nowrap;flex-shrink:0}
+.suggest-item:hover,.suggest-item.active{background:var(--soft)}

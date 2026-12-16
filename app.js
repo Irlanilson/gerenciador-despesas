@@ -14,6 +14,7 @@ function applyCloudPayload(payload){
 const KEY='gerenciador_despesas_v3';
 const LEGACY_KEYS=['gerenciador_despesas_v2_ios','gerenciador_despesas_v2_categorias','gerenciador_despesas_v1'];
 let categories=[],tags=[],expenses=[],recurring=[];
+let suggestCache=null; // índice de descrições para sugestão; zerado a cada save()
 
 function byId(id){return document.getElementById(id)}
 function esc(t){return String(t??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#039;")}
@@ -70,7 +71,7 @@ function normalize(){
  expenses=(expenses||[]).map(e=>({...e,id:Number(e.id),value:Number(e.value),categoryId:Number(e.categoryId),tagId:e.tagId?Number(e.tagId):'',recurringId:e.recurringId?Number(e.recurringId):''}));
  recurring=(recurring||[]).map(r=>({...r,id:Number(r.id),value:Number(r.value),day:Number(r.day),categoryId:Number(r.categoryId),tagId:r.tagId?Number(r.tagId):'',active:r.active!==false}));
 }
-function save(){localStorage.setItem(KEY,JSON.stringify({categories,tags,expenses,recurring}));if(typeof scheduleSyncAfterChange==='function')scheduleSyncAfterChange()}
+function save(){suggestCache=null;localStorage.setItem(KEY,JSON.stringify({categories,tags,expenses,recurring}));if(typeof scheduleSyncAfterChange==='function')scheduleSyncAfterChange()}
 function load(){
  const saved=localStorage.getItem(KEY);
  if(saved){try{const d=JSON.parse(saved);categories=d.categories||[];tags=d.tags||[];expenses=d.expenses||[];recurring=d.recurring||[];normalize();return}catch{}}
@@ -205,6 +206,82 @@ function deleteExpense(id){if(confirm('Excluir despesa?')){expenses=expenses.fil
 byId('quickAddButton').onclick=()=>byId('quickAddModal').classList.add('show');
 function closeQuickAdd(){byId('quickAddModal').classList.remove('show');byId('quickAddForm').reset()}
 byId('quickAddForm').onsubmit=e=>{e.preventDefault();const exp={id:nextId(expenses),description:byId('quickDescription').value.trim(),value:parseCurrency(byId('quickValue').value),date:today(),categoryId:Number(byId('quickCategory').value),tagId:byId('quickTag').value?Number(byId('quickTag').value):''};if(!exp.description||!exp.value||!exp.categoryId)return;expenses.push(exp);save();closeQuickAdd();renderAll();alert('Despesa adicionada.');}
+
+// ─── Sugestão de descrição com preenchimento automático ────────────
+function normText(s){return String(s||'').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim()}
+// Uma entrada por descrição distinta, guardando quantas vezes foi usada e a despesa mais recente.
+function buildSuggestIndex(){
+ const map=new Map();
+ expenses.forEach(e=>{
+  const desc=String(e.description||'').trim();if(!desc)return;
+  const key=normText(desc);
+  let it=map.get(key);
+  if(!it){it={key,description:desc,count:0,last:e};map.set(key,it)}
+  it.count++;
+  if(String(e.date)>String(it.last.date)||(e.date===it.last.date&&e.id>it.last.id)){it.last=e;it.description=desc}
+ });
+ return [...map.values()];
+}
+function getSuggestions(term){
+ const q=normText(term);if(!q)return [];
+ if(!suggestCache)suggestCache=buildSuggestIndex();
+ const starts=[],contains=[];
+ for(const it of suggestCache){if(it.key.startsWith(q))starts.push(it);else if(it.key.includes(q))contains.push(it)}
+ const cmp=(a,b)=>b.count-a.count||String(b.last.date).localeCompare(String(a.last.date));
+ return starts.sort(cmp).concat(contains.sort(cmp)).slice(0,6);
+}
+function attachDescriptionSuggest(cfg){
+ const input=byId(cfg.input);if(!input)return;
+ const host=input.closest('label')||input.parentElement;
+ host.classList.add('suggest-host');
+ input.setAttribute('autocomplete','off');
+ const box=document.createElement('div');box.className='suggest-box';box.hidden=true;host.appendChild(box);
+ let items=[],active=-1;
+ function hide(){box.hidden=true;active=-1}
+ function paint(){
+  box.innerHTML=items.map((it,i)=>{
+   const c=getCategory(it.last.categoryId);
+   return `<div class="suggest-item${i===active?' active':''}" data-i="${i}"><strong>${esc(it.description)}</strong><small>${c?esc(c.icon)+' '+esc(c.description)+' • ':''}${money(it.last.value)}</small></div>`;
+  }).join('');
+ }
+ function update(){
+  items=getSuggestions(input.value);
+  // Não sugere quando o único resultado é exatamente o que já foi digitado.
+  if(items.length===1&&normText(items[0].description)===normText(input.value))items=[];
+  active=-1;
+  if(!items.length){hide();return}
+  paint();box.hidden=false;
+ }
+ function choose(it){
+  input.value=it.description;
+  hide();
+  if(cfg.autofill&&!cfg.autofill())return;
+  const e=it.last;
+  if(getCategory(e.categoryId))byId(cfg.category).value=e.categoryId;
+  byId(cfg.tag).value=(e.tagId&&getTag(e.tagId))?e.tagId:'';
+  setCurrencyField(cfg.value,e.value);
+  byId(cfg.value).focus();
+ }
+ input.addEventListener('input',update);
+ input.addEventListener('blur',hide);
+ input.addEventListener('keydown',ev=>{
+  if(box.hidden)return;
+  if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){
+   ev.preventDefault();
+   active=(active+(ev.key==='ArrowDown'?1:-1)+items.length)%items.length;paint();
+  }else if(ev.key==='Enter'&&active>=0){ev.preventDefault();choose(items[active])}
+  else if(ev.key==='Escape'){hide()}
+ });
+ // pointerdown + preventDefault evita que o campo perca o foco antes da seleção.
+ box.addEventListener('pointerdown',ev=>{
+  ev.preventDefault();
+  const el=ev.target.closest('[data-i]');
+  if(el)choose(items[Number(el.dataset.i)]);
+ });
+}
+// Cadastro de despesa: ao editar uma despesa existente, só sugere o texto (não sobrescreve valor/categoria).
+attachDescriptionSuggest({input:'expenseDescription',value:'expenseValue',category:'expenseCategory',tag:'expenseTag',autofill:()=>!byId('expenseId').value});
+attachDescriptionSuggest({input:'quickDescription',value:'quickValue',category:'quickCategory',tag:'quickTag'});
 
 byId('recurringForm').onsubmit=e=>{
  e.preventDefault();const id=byId('recurringId').value;
